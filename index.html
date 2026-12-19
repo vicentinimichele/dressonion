@@ -1261,7 +1261,10 @@
       currentPlan: null,
       pendingSwap: null,
       lastDeletedGarment: null,
-      toastTimer: null
+      toastTimer: null,
+      weatherCache: {},
+      planRequestSeq: 0,
+      planManuallyEdited: false
     };
 
     // =========================================================
@@ -1277,23 +1280,21 @@
         .replace(/'/g, '&#39;');
     }
 
-    function showToast(message, canUndo = false) {
+    function showToast(message, showUndo = false) {
       const banner = document.getElementById('toast-banner');
       const textEl = document.getElementById('toast-text');
       const undoBtn = document.getElementById('toast-undo-btn');
       if (!banner || !textEl) return;
 
       textEl.textContent = message;
-      if (undoBtn) {
-        undoBtn.classList.toggle('hidden', !canUndo);
-      }
+      if (undoBtn) undoBtn.classList.toggle('hidden', !showUndo);
       banner.classList.remove('hidden');
 
       if (state.toastTimer) clearTimeout(state.toastTimer);
       state.toastTimer = setTimeout(() => {
         banner.classList.add('hidden');
         if (undoBtn) undoBtn.classList.add('hidden');
-      }, canUndo ? 5500 : 3200);
+      }, showUndo ? 5000 : 3000);
     }
 
     function handleBackdropClose(event, closeFn) {
@@ -1303,118 +1304,165 @@
     }
 
     // =========================================================
-    // THEME ENGINE (DEFAULT: ROSSO CIPOLLA DI TROPEA)
+    // THEME, API KEY & STORAGE HELPERS
     // =========================================================
     function applyAppTheme(themeId) {
-      const chosen = APP_THEMES[themeId] ? themeId : 'tropea';
-      const theme = APP_THEMES[chosen];
+      const theme = APP_THEMES[themeId] || APP_THEMES.tropea;
       const root = document.documentElement;
       Object.entries(theme.vars).forEach(([cssVar, val]) => {
         root.style.setProperty(cssVar, val);
       });
-      try {
-        localStorage.setItem(THEME_STORAGE_KEY, chosen);
-      } catch (e) {}
-
+      const metaTheme = document.querySelector('meta[name="theme-color"]');
+      if (metaTheme) metaTheme.setAttribute('content', theme.vars['--brand-900']);
       const labelEl = document.getElementById('active-theme-label');
       if (labelEl) labelEl.textContent = theme.name;
-      renderThemeSwatches(chosen);
+      try {
+        localStorage.setItem(THEME_STORAGE_KEY, APP_THEMES[themeId] ? themeId : 'tropea');
+      } catch (e) {}
     }
 
-    function renderThemeSwatches(activeId) {
+    function renderThemeSwatches() {
       const grid = document.getElementById('theme-swatches-grid');
       if (!grid) return;
-      const current = activeId || localStorage.getItem(THEME_STORAGE_KEY) || 'tropea';
+      const current = localStorage.getItem(THEME_STORAGE_KEY) || 'tropea';
       grid.innerHTML = Object.entries(APP_THEMES).map(([id, t]) => {
-        const isSelected = id === current;
+        const active = id === current;
         return `
-          <button type="button" onclick="applyAppTheme('${id}')" title="${escapeHtml(t.name)}"
-            class="flex flex-col items-center gap-1 p-1.5 rounded-2xl border ${isSelected ? 'border-slate-900 bg-white shadow-xs' : 'border-transparent hover:bg-white/70'} transition">
-            <span class="w-7 h-7 rounded-full border-2 border-white shadow-xs" style="background-color: ${t.swatch};"></span>
-            <span class="text-[9.5px] font-bold text-slate-700 truncate max-w-full">${escapeHtml(t.name.split(' ')[0])}</span>
+          <button type="button" onclick="applyAppTheme('${id}'); renderThemeSwatches();" title="${escapeHtml(t.name)}"
+            class="h-9 rounded-xl border-2 flex items-center justify-center transition ${active ? 'border-slate-900 scale-105 shadow-xs' : 'border-white'}"
+            style="background-color: ${t.swatch};">
+            ${active ? '<i data-lucide="check" class="w-4 h-4 text-white"></i>' : ''}
           </button>
         `;
       }).join('');
+      lucide.createIcons();
+    }
+
+    function getActiveApiKey() {
+      const stored = (localStorage.getItem(API_KEY_STORAGE_KEY) || '').trim();
+      return stored || runtimeApiKey;
+    }
+
+    function getSelectedModel() {
+      return localStorage.getItem(MODEL_STORAGE_KEY) || 'gemini-3.6-flash';
+    }
+
+    function updateApiStatusUI() {
+      const hasKey = Boolean(getActiveApiKey());
+      const model = getSelectedModel();
+      const dot = document.getElementById('api-status-dot');
+      const modalBadge = document.getElementById('api-modal-badge');
+      const modelBadge = document.getElementById('ai-model-badge');
+
+      if (dot) {
+        dot.className = `w-2 h-2 rounded-full ${hasKey ? 'bg-emerald-400' : 'bg-amber-400'}`;
+      }
+      if (modalBadge) {
+        modalBadge.className = hasKey
+          ? 'text-[10px] font-bold px-2 py-0.5 rounded-lg bg-emerald-100 text-emerald-800'
+          : 'text-[10px] font-bold px-2 py-0.5 rounded-lg bg-amber-100 text-amber-800';
+        modalBadge.textContent = hasKey ? 'Attiva' : 'Non impostata';
+      }
+      if (modelBadge) {
+        modelBadge.textContent = model;
+      }
     }
 
     // =========================================================
-    // CLASSIFICATION & HARDWARE HELPERS
+    // ANATOMICAL & HARDWARE CLASSIFICATION HELPERS
     // =========================================================
-    function getEffectiveGarmentLayer(g) {
-      if (g && LAYERS[g.layer]) return g.layer;
-      return inferLayerFromTitle(g?.name || '');
-    }
-
-    function isHardwareItem(gOrLayer) {
-      const layer = typeof gOrLayer === 'string' ? gOrLayer : getEffectiveGarmentLayer(gOrLayer);
+    function isHardwareItem(itemOrLayer) {
+      const layer = typeof itemOrLayer === 'string'
+        ? itemOrLayer
+        : (itemOrLayer?.layer || '');
       return layer === 'pack' || layer === 'gear';
     }
 
-    function inferGearSubType(g) {
-      if (g?.gearType && GEAR_TYPE_LABELS[g.gearType]) return g.gearType;
-      const text = `${g?.name || ''} ${g?.notes || ''}`.toLowerCase();
-      if (/(torcia|frontale|lumen|lanterna|luce)/i.test(text)) return 'lighting';
-      if (/(coltell|victorinox|leatherman|multitool|lama|seghetto)/i.test(text)) return 'tool';
-      if (/(fornell|gas|gavetta|pentol|cucina|tazza|posat)/i.test(text)) return 'cooking';
-      if (/(borraccia|thermos|camelbak|sacca\s*idrica|filtro\s*acqua)/i.test(text)) return 'hydration';
-      if (/(sacco\s*a\s*pelo|tenda|materassin|bivacco|amaca)/i.test(text)) return 'sleep';
-      if (/(soccorso|telo\s*termico|fischiett|rampon|casco|imbrago)/i.test(text)) return 'safety';
-      if (/(powerbank|gps|garmin|caricator|pannello\s*solare)/i.test(text)) return 'electronics';
+    function inferGearSubType(item) {
+      if (item?.gearType && GEAR_TYPE_LABELS[item.gearType]) return item.gearType;
+      const txt = `${item?.name || ''} ${item?.notes || ''}`.toLowerCase();
+      if (/(torcia|frontale|lumen|lampada|lanterna)/i.test(txt)) return 'lighting';
+      if (/(coltell|victorinox|leatherman|multitool|seghetto|pinza)/i.test(txt)) return 'tool';
+      if (/(fornell|gas|gavetta|pentol|cucina|fornello)/i.test(txt)) return 'cooking';
+      if (/(borraccia|thermos|camelbak|sacca\s*idrica|acqua)/i.test(txt)) return 'hydration';
+      if (/(sacco\s*a\s*pelo|tenda|materassino|bivacco|amaca)/i.test(txt)) return 'sleep';
+      if (/(soccorso|telo\s*termico|kit\s*medico|fischietto|artva|pala|sonda)/i.test(txt)) return 'safety';
+      if (/(powerbank|gps|garmin|batteria|pannello\s*solare|caricatore)/i.test(txt)) return 'electronics';
       return 'other';
     }
 
+    function getEffectiveGarmentLayer(g) {
+      if (g?.layer && LAYERS[g.layer]) return g.layer;
+      return 'gear';
+    }
+
     function getItemSpecificRole(g) {
-      const layer = getEffectiveGarmentLayer(g);
-      const text = `${g?.name || ''} ${g?.material || ''} ${g?.notes || ''}`.toLowerCase();
-
-      if (layer === 'pack') return 'pack';
-      if (layer === 'gear') return 'gear';
-      if (layer === 'base') return 'base';
-      if (layer === 'mid') return 'mid';
-      if (layer === 'shell') return 'shell';
-
-      if (layer === 'bottom') {
-        if (/(calzamaglia|leggings|intimo\s*gamb|sottopantalon|base\s*layer)/i.test(text)) {
-          return 'thermal_leg';
-        }
+      const eff = getEffectiveGarmentLayer(g);
+      if (eff === 'pack') return 'pack';
+      if (eff === 'gear') return 'gear';
+      const name = (g?.name || '').toLowerCase();
+      if (eff === 'bottom') {
+        if (/(calzamaglia|intimo\s*gamb|leggings\s*termic|base\s*layer)/i.test(name)) return 'thermal_leg';
         return 'pants';
       }
-
-      if (layer === 'footwear') {
-        if (/(calz[aeio]|calzini|fantasmini|calzettoni|merino\s*sock)/i.test(text)) {
-          return 'socks';
-        }
+      if (eff === 'footwear') {
+        if (/(calz[aeio]|calzin|sock)/i.test(name)) return 'socks';
         return 'shoes';
       }
-
-      if (layer === 'accessory') {
-        if (/(guant|muffol|mittens)/i.test(text)) {
-          return 'gloves';
-        }
+      if (eff === 'accessory') {
+        if (/(guant|muffol|glove)/i.test(name)) return 'gloves';
         return 'headwear';
       }
-
-      return 'gear';
+      return eff;
     }
 
     function getGarmentBodyFolder(g) {
-      const layer = getEffectiveGarmentLayer(g);
-      if (layer === 'accessory') return 'head';
-      if (layer === 'base' || layer === 'mid' || layer === 'shell') return 'torso';
-      if (layer === 'bottom') return 'legs';
-      if (layer === 'footwear') return 'feet';
-      if (layer === 'pack') return 'packs';
+      const role = getItemSpecificRole(g);
+      if (role === 'headwear' || role === 'gloves') return 'head';
+      if (role === 'base' || role === 'mid' || role === 'shell') return 'torso';
+      if (role === 'thermal_leg' || role === 'pants') return 'legs';
+      if (role === 'socks' || role === 'shoes') return 'feet';
+      if (role === 'pack') return 'packs';
       return 'gear';
     }
 
     // =========================================================
-    // STORAGE & INITIALIZATION
+    // LOCAL STORAGE PERSISTENCE & MISSING RECOMMENDATIONS
     // =========================================================
+    function loadInitialData() {
+      try {
+        const rawW = localStorage.getItem(WARDROBE_STORAGE_KEY);
+        if (rawW) {
+          const parsedW = JSON.parse(rawW);
+          state.wardrobe = Array.isArray(parsedW) ? parsedW : [...DEFAULT_WARDROBE];
+        } else {
+          state.wardrobe = [...DEFAULT_WARDROBE];
+          persistWardrobe();
+        }
+      } catch (e) {
+        state.wardrobe = [...DEFAULT_WARDROBE];
+      }
+
+      try {
+        const rawT = localStorage.getItem(TRIPS_STORAGE_KEY);
+        state.savedTrips = rawT ? JSON.parse(rawT) : [];
+      } catch (e) {
+        state.savedTrips = [];
+      }
+
+      try {
+        const rawM = localStorage.getItem(MISSING_STORAGE_KEY);
+        state.missingRecommendations = rawM ? JSON.parse(rawM) : [];
+      } catch (e) {
+        state.missingRecommendations = [];
+      }
+    }
+
     function persistWardrobe() {
       try {
         localStorage.setItem(WARDROBE_STORAGE_KEY, JSON.stringify(state.wardrobe));
       } catch (e) {
-        showToast('Memoria browser quasi piena: riduci il numero di foto.');
+        showToast('Spazio memoria quasi pieno: prova a rimuovere qualche foto.');
       }
       updateHeaderCounters();
     }
@@ -1432,42 +1480,48 @@
       updateHeaderCounters();
     }
 
-    function mergeMissingRecommendations(newItems, contextLabel = '') {
-      if (!Array.isArray(newItems) || !newItems.length) return;
-      const existingTitles = new Set(
-        state.missingRecommendations.map((m) => (m.title || '').trim().toLowerCase())
-      );
-      let added = false;
-      newItems.forEach((item, idx) => {
-        if (!item || !item.title) return;
-        const norm = item.title.trim().toLowerCase();
-        if (!existingTitles.has(norm)) {
-          existingTitles.add(norm);
-          state.missingRecommendations.unshift({
-            id: item.id || `miss-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 6)}`,
-            title: String(item.title).trim(),
-            layer: item.layer && LAYERS[item.layer] ? item.layer : inferLayerFromTitle(item.title),
-            reason: String(item.reason || 'Utile per completare l\'equipaggiamento.'),
-            context: contextLabel || item.context || '',
-            savedAt: new Date().toISOString().slice(0, 10)
-          });
-          added = true;
-        }
-      });
-      if (added) persistMissingRecommendations();
+    function updateHeaderCounters() {
+      const wEl = document.getElementById('header-wardrobe-count');
+      const mEl = document.getElementById('header-missing-count');
+      if (wEl) wEl.textContent = state.wardrobe.length;
+      if (mEl) mEl.textContent = state.missingRecommendations.length;
     }
 
-    function deleteMissingRecommendation(idOrIndex) {
-      const idx = typeof idOrIndex === 'number'
-        ? idOrIndex
-        : state.missingRecommendations.findIndex((m) => m.id === idOrIndex);
-      if (idx === -1 || !state.missingRecommendations[idx]) return;
-      state.missingRecommendations.splice(idx, 1);
+    function mergeMissingRecommendations(newItems, contextLabel = '') {
+      if (!Array.isArray(newItems) || !newItems.length) return;
+      const existingMap = new Map(
+        state.missingRecommendations.map((x) => [(x.title || '').trim().toLowerCase(), x])
+      );
+
+      newItems.forEach((item, idx) => {
+        const title = (item?.title || '').trim();
+        if (!title) return;
+        const key = title.toLowerCase();
+        if (existingMap.has(key)) {
+          const prev = existingMap.get(key);
+          prev.reason = item.reason || prev.reason;
+          if (contextLabel) prev.context = contextLabel;
+        } else {
+          state.missingRecommendations.unshift({
+            id: `rec-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 6)}`,
+            title,
+            layer: item.layer || inferLayerFromTitle(title),
+            reason: item.reason || 'Consigliato per completare il tuo equipaggiamento.',
+            context: contextLabel
+          });
+        }
+      });
+
+      persistMissingRecommendations();
+    }
+
+    function deleteMissingRecommendation(id) {
+      state.missingRecommendations = state.missingRecommendations.filter((m) => m.id !== id);
       persistMissingRecommendations();
       if (state.activeTab === 'missing') renderMissingRecommendationsView();
       if (state.currentPlan) renderPlanResults();
       lucide.createIcons();
-      showToast('Consiglio eliminato dalla memoria');
+      showToast('Consiglio rimosso.');
     }
 
     function clearAllMissingRecommendations() {
@@ -1476,135 +1530,45 @@
       renderMissingRecommendationsView();
       if (state.currentPlan) renderPlanResults();
       lucide.createIcons();
-      showToast('Lista consigliati svuotata');
-    }
-
-    function loadInitialData() {
-      try {
-        const rawW = localStorage.getItem(WARDROBE_STORAGE_KEY);
-        if (rawW) {
-          const parsed = JSON.parse(rawW);
-          if (Array.isArray(parsed) && parsed.length > 0) {
-            state.wardrobe = parsed;
-          } else {
-            state.wardrobe = [...DEFAULT_WARDROBE];
-            persistWardrobe();
-          }
-        } else {
-          state.wardrobe = [...DEFAULT_WARDROBE];
-          persistWardrobe();
-        }
-      } catch (e) {
-        state.wardrobe = [...DEFAULT_WARDROBE];
-      }
-
-      try {
-        const rawT = localStorage.getItem(TRIPS_STORAGE_KEY);
-        if (rawT) {
-          const parsedT = JSON.parse(rawT);
-          if (Array.isArray(parsedT)) state.savedTrips = parsedT;
-        }
-      } catch (e) {
-        state.savedTrips = [];
-      }
-
-      try {
-        const rawM = localStorage.getItem(MISSING_STORAGE_KEY);
-        if (rawM) {
-          const parsedM = JSON.parse(rawM);
-          if (Array.isArray(parsedM)) {
-            state.missingRecommendations = parsedM.map((m, i) => ({
-              id: m.id || `miss-init-${i}-${Date.now()}`,
-              title: m.title || 'Capo consigliato',
-              layer: m.layer && LAYERS[m.layer] ? m.layer : inferLayerFromTitle(m.title),
-              reason: m.reason || '',
-              context: m.context || '',
-              savedAt: m.savedAt || ''
-            }));
-          }
-        }
-      } catch (e) {
-        state.missingRecommendations = [];
-      }
-    }
-
-    function updateHeaderCounters() {
-      const wEl = document.getElementById('header-wardrobe-count');
-      const mEl = document.getElementById('header-missing-count');
-      if (wEl) wEl.textContent = state.wardrobe.length;
-      if (mEl) mEl.textContent = state.missingRecommendations.length;
-    }
-
-    function getActiveApiKey() {
-      const saved = (localStorage.getItem(API_KEY_STORAGE_KEY) || '').trim();
-      return saved || runtimeApiKey;
-    }
-
-    function getSelectedModel() {
-      return localStorage.getItem(MODEL_STORAGE_KEY) || 'gemini-3.6-flash';
-    }
-
-    function updateApiStatusUI() {
-      const key = getActiveApiKey();
-      const model = getSelectedModel();
-      const dot = document.getElementById('api-status-dot');
-      const modalBadge = document.getElementById('api-modal-badge');
-      const aiBadge = document.getElementById('ai-model-badge');
-
-      if (dot) {
-        dot.className = key
-          ? 'w-2 h-2 rounded-full bg-emerald-400'
-          : 'w-2 h-2 rounded-full bg-amber-400';
-      }
-      if (modalBadge) {
-        modalBadge.textContent = key ? `Attiva (${model})` : 'Non impostata';
-        modalBadge.className = key
-          ? 'text-[10px] font-bold px-2 py-0.5 rounded-lg bg-emerald-100 text-emerald-800'
-          : 'text-[10px] font-bold px-2 py-0.5 rounded-lg bg-amber-100 text-amber-800';
-      }
-      if (aiBadge) {
-        aiBadge.textContent = model;
-      }
+      showToast('Lista consigliati svuotata.');
     }
 
     // =========================================================
-    // NAVIGATION TABS
+    // NAVIGATION TABS & PLAN FORM CONTROLS
     // =========================================================
-    function switchTab(tab) {
-      state.activeTab = tab;
+    function switchTab(tabName) {
+      state.activeTab = tabName;
       ['plan', 'wardrobe', 'missing'].forEach((t) => {
-        const view = document.getElementById(`view-${t}`);
-        const btn = document.getElementById(`tab-${t}`);
-        if (view) view.classList.toggle('hidden', t !== tab);
-        if (btn) {
-          btn.className = t === tab
+        const viewEl = document.getElementById(`view-${t}`);
+        const btnEl = document.getElementById(`tab-${t}`);
+        const isActive = t === tabName;
+        if (viewEl) viewEl.classList.toggle('hidden', !isActive);
+        if (btnEl) {
+          btnEl.className = isActive
             ? 'py-2 px-2 rounded-xl text-xs font-extrabold flex items-center justify-center gap-1.5 bg-white text-slate-900 shadow-xs transition'
             : 'py-2 px-2 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 text-slate-300 hover:text-white transition';
         }
       });
 
-      if (tab === 'wardrobe') renderWardrobeView();
-      if (tab === 'missing') renderMissingRecommendationsView();
+      if (tabName === 'wardrobe') renderWardrobeView();
+      if (tabName === 'missing') renderMissingRecommendationsView();
       lucide.createIcons();
     }
 
-    // =========================================================
-    // PLANNER UI CONTROLS & GEOCODING
-    // =========================================================
     function renderActivityGrid() {
       const grid = document.getElementById('activity-grid');
       if (!grid) return;
       grid.innerHTML = ACTIVITIES.map((act) => {
         const active = state.activity === act.id;
         return `
-          <button type="button" onclick="selectActivity('${act.id}')"
-            class="p-2.5 rounded-2xl border text-left flex items-center gap-2 transition ${
+          <button type="button" onclick="state.activity='${act.id}'; renderActivityGrid(); lucide.createIcons();"
+            class="p-2.5 rounded-2xl border text-left flex items-center gap-2.5 transition ${
               active
-                ? 'border-brand-700 bg-brand-50/80 text-brand-950 shadow-2xs'
-                : 'border-slate-200 bg-slate-50/70 hover:bg-slate-100 text-slate-700'
+                ? 'bg-brand-50 border-brand-700 text-brand-950 shadow-2xs'
+                : 'bg-slate-50 hover:bg-slate-100 border-slate-200 text-slate-700'
             }">
-            <div class="w-7 h-7 rounded-xl flex items-center justify-center shrink-0 ${active ? 'bg-brand-700 text-white' : 'bg-white text-slate-600 border border-slate-200'}">
-              <i data-lucide="${act.icon}" class="w-3.5 h-3.5"></i>
+            <div class="w-8 h-8 rounded-xl flex items-center justify-center shrink-0 ${active ? 'bg-brand-700 text-white' : 'bg-white text-slate-500 border border-slate-200'}">
+              <i data-lucide="${act.icon}" class="w-4 h-4"></i>
             </div>
             <div class="min-w-0">
               <div class="text-xs font-extrabold truncate">${act.name}</div>
@@ -1615,291 +1579,231 @@
       }).join('');
     }
 
-    function selectActivity(actId) {
-      state.activity = actId;
-      renderActivityGrid();
-      if (state.gpxData) {
-        const mode = actId === 'cycling' ? 'bike' : 'foot';
-        recomputeGpxMetrics(mode);
-        renderGpxSummaryBox();
-      }
-      lucide.createIcons();
-    }
-
     function renderDurationPills() {
       const box = document.getElementById('duration-pills');
       if (!box) return;
-      box.innerHTML = DURATIONS.map((d) => {
-        const active = state.duration === d.id;
+      box.innerHTML = DURATIONS.map((dur) => {
+        const active = state.duration === dur.id;
         return `
-          <button type="button" onclick="selectDuration('${d.id}')"
-            class="px-3 py-2 rounded-2xl border text-xs font-bold text-left transition ${
+          <button type="button" onclick="state.duration='${dur.id}'; renderDurationPills();"
+            class="py-2 px-3 rounded-2xl border text-xs font-extrabold transition ${
               active
-                ? 'border-brand-700 bg-brand-700 text-white shadow-2xs'
-                : 'border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700'
+                ? 'bg-slate-900 border-slate-900 text-white'
+                : 'bg-slate-50 hover:bg-slate-100 border-slate-200 text-slate-700'
             }">
-            ${d.label}
+            ${dur.label}
           </button>
         `;
       }).join('');
     }
 
-    function selectDuration(durId) {
-      state.duration = durId;
-      renderDurationPills();
-    }
-
     function toggleManualWeather() {
-      const box = document.getElementById('manual-weather-box');
-      if (box) box.classList.toggle('hidden');
+      document.getElementById('manual-weather-box')?.classList.toggle('hidden');
     }
 
-    let geocodeDebounce = null;
+    let locationSearchTimer = null;
     function handleLocationInput(val) {
-      clearTimeout(geocodeDebounce);
       const box = document.getElementById('location-suggestions');
-      if (!val || val.trim().length < 2) {
-        if (box) box.classList.add('hidden');
+      if (!box) return;
+      if (locationSearchTimer) clearTimeout(locationSearchTimer);
+
+      const q = (val || '').trim();
+      if (q.length < 3) {
+        box.classList.add('hidden');
         return;
       }
-      geocodeDebounce = setTimeout(async () => {
+
+      locationSearchTimer = setTimeout(async () => {
         try {
-          const res = await fetch(`https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(val.trim())}&count=5&language=it&format=json`);
+          const res = await fetch(`https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(q)}&count=5&language=it&format=json`);
+          if (!res.ok) return;
           const data = await res.json();
-          if (!data.results || !data.results.length) {
+          const results = data.results || [];
+          if (!results.length) {
             box.classList.add('hidden');
             return;
           }
-          box.innerHTML = data.results.map((r) => {
+          box.innerHTML = results.map((r) => {
             const label = [r.name, r.admin1, r.country].filter(Boolean).join(', ');
             const alt = Math.round(r.elevation || 0);
+            const safeLabel = label.replace(/'/g, "\\'");
             return `
-              <button type="button" onclick="selectPresetLocation('${escapeHtml(label)}', ${r.latitude}, ${r.longitude}, ${alt})"
+              <button type="button" onclick="selectPresetLocation('${safeLabel}', ${r.latitude}, ${r.longitude}, ${alt})"
                 class="w-full px-3.5 py-2.5 text-left hover:bg-slate-50 flex items-center justify-between gap-2">
                 <span class="text-xs font-bold text-slate-800 truncate">${escapeHtml(label)}</span>
-                <span class="text-[10px] font-bold text-slate-500 shrink-0">${alt} m</span>
+                <span class="text-[10px] font-bold text-slate-400 shrink-0">${alt} m</span>
               </button>
             `;
           }).join('');
           box.classList.remove('hidden');
-        } catch (e) {
-          if (box) box.classList.add('hidden');
-        }
+        } catch (e) {}
       }, 320);
     }
 
     function selectPresetLocation(name, lat, lon, alt) {
       state.location = { name, lat, lon, alt: Math.round(alt || 0) };
       const inp = document.getElementById('location-input');
-      const badge = document.getElementById('location-altitude-badge');
       const box = document.getElementById('location-suggestions');
+      const badge = document.getElementById('location-altitude-badge');
       if (inp) inp.value = name;
-      if (badge) badge.textContent = `Quota ${state.location.alt} m`;
       if (box) box.classList.add('hidden');
+      if (badge) badge.textContent = `Quota ${state.location.alt} m`;
     }
 
     // =========================================================
-    // GPX PARSER & FATIGUE ANALYSIS
+    // GPX TRACK PARSER & MODAL
     // =========================================================
-    function haversineMeters(lat1, lon1, lat2, lon2) {
-      const R = 6371000;
+    function haversineKm(lat1, lon1, lat2, lon2) {
       const toRad = (deg) => (deg * Math.PI) / 180;
+      const R = 6371;
       const dLat = toRad(lat2 - lat1);
       const dLon = toRad(lon2 - lon1);
-      const a =
-        Math.sin(dLat / 2) * Math.sin(dLat / 2) +
-        Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) *
-        Math.sin(dLon / 2) * Math.sin(dLon / 2);
+      const a = Math.sin(dLat / 2) ** 2 + Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) ** 2;
       return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
     }
 
     function handleGpxFileUpload(event) {
       const file = event.target.files?.[0];
       if (!file) return;
-
       const reader = new FileReader();
       reader.onload = (e) => {
         try {
           const parser = new DOMParser();
-          const xml = parser.parseFromString(e.target.result, 'text/xml');
-          const pts = Array.from(xml.querySelectorAll('trkpt, rtept, wpt'));
+          const xml = parser.parseFromString(e.target.result, 'application/xml');
+          let pts = Array.from(xml.querySelectorAll('trkpt'));
+          if (!pts.length) pts = Array.from(xml.querySelectorAll('rtept'));
+          if (!pts.length) pts = Array.from(xml.querySelectorAll('wpt'));
+
           if (pts.length < 2) {
-            showToast('File GPX privo di punti sufficienti.');
+            showToast('Traccia GPX non valida o priva di punti.');
             return;
           }
 
-          let totalDistM = 0;
+          let distanceKm = 0;
           let gainM = 0;
-          let lossM = 0;
-          let minEle = Infinity;
-          let maxEle = -Infinity;
-          let peakLat = parseFloat(pts[0].getAttribute('lat'));
-          let peakLon = parseFloat(pts[0].getAttribute('lon'));
-          let prevLat = peakLat;
-          let prevLon = peakLon;
-          let prevEle = parseFloat(pts[0].querySelector('ele')?.textContent || '0');
+          let maxAltM = -Infinity;
+          let minAltM = Infinity;
+          let prevLat = null;
+          let prevLon = null;
+          let prevEle = null;
+          let firstLat = null;
+          let firstLon = null;
 
-          if (!isNaN(prevEle)) {
-            minEle = prevEle;
-            maxEle = prevEle;
-          }
-
-          pts.forEach((pt, idx) => {
+          pts.forEach((pt) => {
             const lat = parseFloat(pt.getAttribute('lat'));
             const lon = parseFloat(pt.getAttribute('lon'));
-            const eleRaw = parseFloat(pt.querySelector('ele')?.textContent || '');
-            if (isNaN(lat) || isNaN(lon)) return;
+            const eleNode = pt.querySelector('ele');
+            const ele = eleNode ? parseFloat(eleNode.textContent) : null;
 
-            if (idx > 0) {
-              totalDistM += haversineMeters(prevLat, prevLon, lat, lon);
-            }
-            if (!isNaN(eleRaw)) {
-              if (eleRaw > maxEle) {
-                maxEle = eleRaw;
-                peakLat = lat;
-                peakLon = lon;
+            if (!isNaN(lat) && !isNaN(lon)) {
+              if (firstLat === null) {
+                firstLat = lat;
+                firstLon = lon;
               }
-              if (eleRaw < minEle) minEle = eleRaw;
-              if (idx > 0 && !isNaN(prevEle)) {
-                const diff = eleRaw - prevEle;
-                if (diff > 1.5) gainM += diff;
-                else if (diff < -1.5) lossM += Math.abs(diff);
+              if (prevLat !== null) {
+                distanceKm += haversineKm(prevLat, prevLon, lat, lon);
               }
-              prevEle = eleRaw;
+              prevLat = lat;
+              prevLon = lon;
             }
-            prevLat = lat;
-            prevLon = lon;
+
+            if (ele !== null && !isNaN(ele)) {
+              if (ele > maxAltM) maxAltM = ele;
+              if (ele < minAltM) minAltM = ele;
+              if (prevEle !== null && ele - prevEle > 1.5) {
+                gainM += (ele - prevEle);
+              }
+              prevEle = ele;
+            }
           });
 
-          const trackName = xml.querySelector('trk > name, metadata > name')?.textContent?.trim() || file.name.replace(/\.gpx$/i, '');
+          if (!isFinite(maxAltM)) maxAltM = state.location.alt || 800;
+          if (!isFinite(minAltM)) minAltM = maxAltM;
+
           state.pendingGpxParsed = {
             fileName: file.name,
-            trackName,
-            distanceKm: +(totalDistM / 1000).toFixed(1),
+            distanceKm: Math.round(distanceKm * 10) / 10,
             gainM: Math.round(gainM),
-            lossM: Math.round(lossM),
-            minEle: isFinite(minEle) ? Math.round(minEle) : 0,
-            maxEle: isFinite(maxEle) ? Math.round(maxEle) : 0,
-            peakLat,
-            peakLon
+            maxAltM: Math.round(maxAltM),
+            minAltM: Math.round(minAltM),
+            startLat: firstLat,
+            startLon: firstLon
           };
 
-          document.getElementById('gpx-modal-filename').textContent = file.name;
-          document.getElementById('gpx-mode-modal').classList.remove('hidden');
+          const fnEl = document.getElementById('gpx-modal-filename');
+          if (fnEl) fnEl.textContent = file.name;
+          document.getElementById('gpx-mode-modal')?.classList.remove('hidden');
           lucide.createIcons();
         } catch (err) {
           showToast('Errore nella lettura del file GPX.');
         }
       };
       reader.readAsText(file);
-      event.target.value = '';
     }
 
     function confirmGpxTravelMode(mode) {
-      document.getElementById('gpx-mode-modal').classList.add('hidden');
-      if (!state.pendingGpxParsed) return;
+      document.getElementById('gpx-mode-modal')?.classList.add('hidden');
+      const raw = state.pendingGpxParsed;
+      if (!raw) return;
 
-      state.gpxData = { ...state.pendingGpxParsed, travelMode: mode };
+      const estHours = mode === 'bike'
+        ? raw.distanceKm / 16 + raw.gainM / 900
+        : raw.distanceKm / 4.2 + raw.gainM / 600;
+      const baseAlt = raw.minAltM || state.location.alt || 500;
+      const tempDropC = Math.round(Math.max(0, ((raw.maxAltM - baseAlt) / 1000) * 6.5));
+
+      state.gpxData = {
+        ...raw,
+        travelMode: mode,
+        estHours: Math.max(0.5, Math.round(estHours * 10) / 10),
+        tempDropC
+      };
       state.pendingGpxParsed = null;
 
-      if (mode === 'bike' && state.activity !== 'cycling') {
-        state.activity = 'cycling';
-      } else if (mode === 'foot' && state.activity === 'cycling') {
-        state.activity = 'hiking';
+      if (raw.startLat && raw.startLon) {
+        state.location.lat = raw.startLat;
+        state.location.lon = raw.startLon;
       }
+      state.location.alt = raw.maxAltM;
+      const badge = document.getElementById('location-altitude-badge');
+      if (badge) badge.textContent = `Vetta ${raw.maxAltM} m`;
 
-      recomputeGpxMetrics(mode);
-      selectPresetLocation(
-        `${state.gpxData.trackName} (Vetta GPX)`,
-        state.gpxData.peakLat,
-        state.gpxData.peakLon,
-        state.gpxData.maxEle
-      );
+      state.activity = mode === 'bike' ? 'cycling' : 'hiking';
+      if (estHours <= 2.2) state.duration = 'short';
+      else if (estHours <= 5) state.duration = 'half';
+      else if (estHours <= 10) state.duration = 'full';
+      else state.duration = 'multi';
 
       renderActivityGrid();
       renderDurationPills();
-      renderGpxSummaryBox();
-      lucide.createIcons();
-      showToast('Traccia GPX analizzata e quota aggiornata!');
-    }
 
-    function recomputeGpxMetrics(mode) {
-      if (!state.gpxData) return;
-      const g = state.gpxData;
-      g.travelMode = mode;
-
-      let hours = 1;
-      if (mode === 'bike') {
-        hours = g.distanceKm / 16 + g.gainM / 650;
-      } else if (state.activity === 'trail') {
-        hours = g.distanceKm / 7.5 + g.gainM / 800;
-      } else {
-        hours = g.distanceKm / 4.2 + g.gainM / 450;
+      const summaryBox = document.getElementById('gpx-summary-box');
+      if (summaryBox) {
+        summaryBox.classList.remove('hidden');
+        summaryBox.innerHTML = `
+          <div class="bg-white border border-brand-200 rounded-xl p-2.5 flex items-center justify-between gap-2">
+            <div class="min-w-0">
+              <div class="text-[11px] font-extrabold text-brand-900 truncate">${escapeHtml(raw.fileName)} (${mode === 'bike' ? 'Bici' : 'A piedi'})</div>
+              <div class="text-[10px] text-slate-600 font-semibold">${raw.distanceKm} km • +${raw.gainM} m D+ • Max ${raw.maxAltM} m (~${state.gpxData.estHours}h)</div>
+            </div>
+            <button type="button" onclick="clearGpxData()" class="p-1.5 text-slate-400 hover:text-rose-600 shrink-0" title="Rimuovi traccia GPX">
+              <i data-lucide="x" class="w-4 h-4"></i>
+            </button>
+          </div>
+        `;
       }
-      g.estHours = +Math.max(0.5, hours).toFixed(1);
-
-      const effortScore = mode === 'bike'
-        ? g.distanceKm * 0.9 + g.gainM / 22
-        : g.distanceKm * 1.8 + g.gainM / 12;
-
-      if (effortScore >= 130) g.fatigueLabel = 'Molto Intensa';
-      else if (effortScore >= 80) g.fatigueLabel = 'Intensa';
-      else if (effortScore >= 40) g.fatigueLabel = 'Moderata';
-      else g.fatigueLabel = 'Leggera';
-
-      const elevDrop = Math.max(0, g.maxEle - g.minEle);
-      g.tempDropC = +((elevDrop / 1000) * 6.5).toFixed(1);
-
-      if (g.estHours <= 2.3) state.duration = 'short';
-      else if (g.estHours <= 5.5) state.duration = 'half';
-      else state.duration = 'full';
+      lucide.createIcons();
     }
 
-    function renderGpxSummaryBox() {
+    function clearGpxData() {
+      state.gpxData = null;
+      const inp = document.getElementById('gpx-file-input');
       const box = document.getElementById('gpx-summary-box');
-      if (!box) return;
-      if (!state.gpxData) {
+      if (inp) inp.value = '';
+      if (box) {
         box.classList.add('hidden');
         box.innerHTML = '';
-        return;
       }
-      const g = state.gpxData;
-      box.classList.remove('hidden');
-      box.innerHTML = `
-        <div class="bg-white border border-brand-200 rounded-xl p-2.5 space-y-2">
-          <div class="flex items-center justify-between gap-2">
-            <span class="text-[11px] font-extrabold text-brand-900 truncate">${escapeHtml(g.trackName)}</span>
-            <button type="button" onclick="clearGpxTrack()" class="text-[10px] font-bold text-slate-400 hover:text-rose-600">Rimuovi</button>
-          </div>
-          <div class="grid grid-cols-4 gap-1.5 text-center">
-            <div class="bg-slate-50 rounded-lg p-1.5">
-              <div class="text-[9px] font-bold text-slate-400">DISTANZA</div>
-              <div class="text-[11px] font-extrabold text-slate-900">${g.distanceKm} km</div>
-            </div>
-            <div class="bg-slate-50 rounded-lg p-1.5">
-              <div class="text-[9px] font-bold text-slate-400">DISLIVELLO</div>
-              <div class="text-[11px] font-extrabold text-brand-700">+${g.gainM} m</div>
-            </div>
-            <div class="bg-slate-50 rounded-lg p-1.5">
-              <div class="text-[9px] font-bold text-slate-400">DURATA</div>
-              <div class="text-[11px] font-extrabold text-slate-900">~${g.estHours} h</div>
-            </div>
-            <div class="bg-slate-50 rounded-lg p-1.5">
-              <div class="text-[9px] font-bold text-slate-400">FATICA</div>
-              <div class="text-[10.5px] font-extrabold text-thermal-700">${g.fatigueLabel}</div>
-            </div>
-          </div>
-          <div class="text-[10px] text-slate-600 flex items-center justify-between">
-            <span>Quota ${g.minEle}m → ${g.maxEle}m (sbalzo ~-${g.tempDropC}°C)</span>
-            <span class="font-bold text-brand-800">${g.travelMode === 'bike' ? 'In Bici' : 'A Piedi'}</span>
-          </div>
-        </div>
-      `;
-    }
-
-    function clearGpxTrack() {
-      state.gpxData = null;
-      renderGpxSummaryBox();
     }
 
     // =========================================================
@@ -1910,8 +1814,10 @@
       const mMax = document.getElementById('manual-tmax')?.value;
       const mWind = document.getElementById('manual-wind')?.value;
       const mRain = document.getElementById('manual-rain')?.value;
+      const dateVal = document.getElementById('trip-date')?.value || new Date().toISOString().slice(0, 10);
+      const cacheKey = `${state.location.lat.toFixed(3)}_${state.location.lon.toFixed(3)}_${dateVal}`;
 
-      let weather = {
+      let baseWeather = {
         tMin: 6,
         tMax: 14,
         windKmh: 14,
@@ -1920,22 +1826,28 @@
         source: 'Stima locale'
       };
 
-      try {
-        const dateVal = document.getElementById('trip-date')?.value || new Date().toISOString().slice(0, 10);
-        const url = `https://api.open-meteo.com/v1/forecast?latitude=${state.location.lat}&longitude=${state.location.lon}&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max,wind_speed_10m_max&timezone=auto&start_date=${dateVal}&end_date=${dateVal}`;
-        const res = await fetch(url);
-        if (res.ok) {
-          const data = await res.json();
-          if (data.daily && data.daily.temperature_2m_min?.length) {
-            weather.tMin = Math.round(data.daily.temperature_2m_min[0]);
-            weather.tMax = Math.round(data.daily.temperature_2m_max[0]);
-            weather.windKmh = Math.round(data.daily.wind_speed_10m_max[0] || 12);
-            weather.rainProb = Math.round(data.daily.precipitation_probability_max[0] || 10);
-            weather.source = 'Open-Meteo';
+      const cached = state.weatherCache[cacheKey];
+      if (cached && Date.now() - cached.ts < 15 * 60 * 1000) {
+        baseWeather = { ...cached.data };
+      } else {
+        try {
+          const url = `https://api.open-meteo.com/v1/forecast?latitude=${state.location.lat}&longitude=${state.location.lon}&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max,wind_speed_10m_max&timezone=auto&start_date=${dateVal}&end_date=${dateVal}`;
+          const res = await fetch(url);
+          if (res.ok) {
+            const data = await res.json();
+            if (data.daily && data.daily.temperature_2m_min?.length) {
+              baseWeather.tMin = Math.round(data.daily.temperature_2m_min[0]);
+              baseWeather.tMax = Math.round(data.daily.temperature_2m_max[0]);
+              baseWeather.windKmh = Math.round(data.daily.wind_speed_10m_max[0] || 12);
+              baseWeather.rainProb = Math.round(data.daily.precipitation_probability_max[0] || 10);
+              baseWeather.source = 'Open-Meteo';
+              state.weatherCache[cacheKey] = { ts: Date.now(), data: { ...baseWeather } };
+            }
           }
-        }
-      } catch (e) {}
+        } catch (e) {}
+      }
 
+      const weather = { ...baseWeather };
       if (mMin !== '' && !isNaN(parseFloat(mMin))) weather.tMin = Math.round(parseFloat(mMin));
       if (mMax !== '' && !isNaN(parseFloat(mMax))) weather.tMax = Math.round(parseFloat(mMax));
       if (mWind !== '' && !isNaN(parseFloat(mWind))) weather.windKmh = Math.round(parseFloat(mWind));
@@ -1950,23 +1862,41 @@
       return weather;
     }
 
-    async function callGeminiWithFallback(apiKey, payloadBody) {
+    async function callGeminiWithFallback(apiKey, payloadBody, options = {}) {
       const preferred = getSelectedModel();
       const candidates = Array.from(new Set([preferred, 'gemini-3.6-flash', 'gemini-3.5-flash-lite']));
+      const timeoutMs = options.timeoutMs || 15000;
       let lastError = null;
 
       for (const model of candidates) {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), timeoutMs);
         try {
           const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
-          const res = await fetch(url, {
+          let res = await fetch(url, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(payloadBody)
+            body: JSON.stringify(payloadBody),
+            signal: controller.signal
           });
-          const data = await res.json();
+          let data = await res.json();
+
+          // If a model rejects thinkingConfig with 400, retry once cleanly without thinkingConfig
+          if (!res.ok && res.status === 400 && payloadBody.generationConfig?.thinkingConfig) {
+            const strippedConfig = { ...payloadBody.generationConfig };
+            delete strippedConfig.thinkingConfig;
+            res = await fetch(url, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ ...payloadBody, generationConfig: strippedConfig }),
+              signal: controller.signal
+            });
+            data = await res.json();
+          }
+
           if (!res.ok) {
             const msg = data?.error?.message || `HTTP ${res.status}`;
-            if (res.status === 429 || res.status === 503 || /quota|rate|overloaded/i.test(msg)) {
+            if (res.status === 429 || res.status === 503 || res.status === 404 || /quota|rate|overloaded|not found/i.test(msg)) {
               lastError = new Error(msg);
               continue;
             }
@@ -1976,7 +1906,9 @@
           if (!text) throw new Error('Risposta vuota dal modello.');
           return { text, modelUsed: model };
         } catch (err) {
-          lastError = err;
+          lastError = err.name === 'AbortError' ? new Error('Timeout risposta AI') : err;
+        } finally {
+          clearTimeout(timer);
         }
       }
       throw lastError || new Error('Nessun modello Gemini disponibile.');
@@ -1988,34 +1920,61 @@
     }
 
     async function calculateOutfitPlan() {
+      const reqId = ++state.planRequestSeq;
+      state.planManuallyEdited = false;
       const btn = document.getElementById('btn-calculate-plan');
+      const resultsEl = document.getElementById('plan-results');
+      const apiKey = getActiveApiKey();
+      const available = state.wardrobe.filter((g) => !g.unavailable);
+      const hasAI = Boolean(apiKey && available.length > 0);
+
       if (btn) {
         btn.disabled = true;
-        btn.innerHTML = `<i data-lucide="loader-2" class="w-4 h-4 animate-spin"></i><span>Analisi meteo &amp; strati...</span>`;
+        btn.innerHTML = `<i data-lucide="loader-2" class="w-4 h-4 animate-spin"></i><span>${hasAI ? 'Ragionamento AI in corso...' : 'Calcolo strati...'}</span>`;
+        lucide.createIcons();
+      }
+
+      if (hasAI && resultsEl) {
+        resultsEl.classList.remove('hidden');
+        resultsEl.innerHTML = `
+          <div class="bg-gradient-to-br from-slate-900 to-brand-950 text-white rounded-3xl p-5 shadow-md space-y-2.5">
+            <div class="flex items-center gap-2.5">
+              <i data-lucide="brain-circuit" class="w-5 h-5 text-brand-400 animate-pulse shrink-0"></i>
+              <div class="text-xs font-extrabold">Analisi approfondita con ${escapeHtml(getSelectedModel())}...</div>
+            </div>
+            <p class="text-[11px] text-slate-300 leading-relaxed">
+              Valutazione di meteo, quota, sforzo, traspirabilità, vestibilità tra strati, note tecniche e attrezzatura necessaria.
+            </p>
+          </div>
+        `;
         lucide.createIcons();
       }
 
       try {
         const weather = await fetchWeatherForPlan();
-        const available = state.wardrobe.filter((g) => !g.unavailable);
+        if (reqId !== state.planRequestSeq) return;
+
         const timeSlot = document.getElementById('trip-timeslot')?.value || 'fullday';
         const actObj = ACTIVITIES.find((a) => a.id === state.activity) || ACTIVITIES[0];
         const durObj = DURATIONS.find((d) => d.id === state.duration) || DURATIONS[1];
-        const apiKey = getActiveApiKey();
 
-        let planCore = null;
-        if (apiKey && available.length > 0) {
+        let planResult = null;
+        if (hasAI) {
           try {
-            planCore = await generateAIPlan(apiKey, weather, available, timeSlot, actObj, durObj);
+            planResult = await generateAIPlan(apiKey, weather, available, timeSlot, actObj, durObj);
           } catch (aiErr) {
-            planCore = generateHeuristicPlan(weather, available, timeSlot, actObj, durObj);
+            showToast(`AI non disponibile (${aiErr.message}): uso motore locale.`);
           }
-        } else {
-          planCore = generateHeuristicPlan(weather, available, timeSlot, actObj, durObj);
         }
 
+        if (!planResult) {
+          planResult = generateHeuristicPlan(weather, available, timeSlot, actObj, durObj);
+        }
+
+        if (reqId !== state.planRequestSeq) return;
+
         mergeMissingRecommendations(
-          planCore.missing,
+          planResult.missing,
           `${state.location.name} (${weather.tMin}°/${weather.tMax}°C)`
         );
 
@@ -2025,15 +1984,14 @@
           activity: state.activity,
           duration: state.duration,
           weather,
-          worn: planCore.worn,
-          backpack: planCore.backpack,
-          pack: planCore.pack,
-          missing: planCore.missing || [],
-          phaseAdvice: planCore.phaseAdvice,
-          engineLabel: planCore.engineLabel,
+          worn: planResult.worn,
+          backpack: planResult.backpack,
+          pack: planResult.pack,
+          missing: planResult.missing || [],
+          phaseAdvice: planResult.phaseAdvice,
+          engineLabel: planResult.engineLabel,
           gpx: state.gpxData ? { ...state.gpxData } : null
         };
-
         renderPlanResults();
       } finally {
         if (btn) {
@@ -2045,69 +2003,89 @@
     }
 
     async function generateAIPlan(apiKey, weather, available, timeSlot, actObj, durObj) {
-      const compactWardrobe = available.map((g) => {
+      const fullWardrobe = available.map((g) => {
         const hw = isHardwareItem(g);
-        return {
+        const entry = {
           id: g.id,
           name: g.name,
           role: getItemSpecificRole(g),
-          ...(hw
-            ? {
-                gearType: inferGearSubType(g),
-                liters: g.liters || null,
-                specs: Array.isArray(g.specs) ? g.specs : []
-              }
-            : {
-                warmth: g.warmth || 3,
-                waterproof: g.waterproof || 1,
-                breathable: g.breathable || 3,
-                windproof: g.windproof || 2,
-                quickdry: g.quickdry || 3,
-                tempMin: g.tempMin ?? null,
-                tempMax: g.tempMax ?? null,
-                fit: g.fit || 'regolare'
-              }),
-          weightGrams: g.weightGrams || 0,
-          notes: g.notes || '',
-          userComments: Array.isArray(g.userComments) ? g.userComments.map((c) => c.text) : []
+          layer: getEffectiveGarmentLayer(g),
+          material: g.material || '',
+          thickness: g.thickness || 'medium',
+          weightGrams: g.weightGrams || 0
         };
+        if (hw) {
+          entry.gearType = inferGearSubType(g);
+          if (g.liters) entry.liters = g.liters;
+          if (Array.isArray(g.specs) && g.specs.length) {
+            entry.specs = g.specs.filter((s) => s && (s.label || s.value));
+          }
+        } else {
+          entry.warmth = g.warmth || 3;
+          entry.waterproof = g.waterproof || 1;
+          entry.breathable = g.breathable || 3;
+          entry.windproof = g.windproof || 2;
+          entry.quickdry = g.quickdry || 3;
+          entry.fit = g.fit || 'regolare';
+          if (g.tempMin !== null && g.tempMin !== undefined) entry.tempMin = g.tempMin;
+          if (g.tempMax !== null && g.tempMax !== undefined) entry.tempMax = g.tempMax;
+        }
+        if (g.notes) entry.notes = g.notes;
+        if (Array.isArray(g.userComments) && g.userComments.length) {
+          entry.userComments = g.userComments;
+        }
+        return entry;
       });
 
-      const prompt = `Sei un esperto alpinista e consulente di abbigliamento tecnico outdoor a strati (sistema a cipolla) e attrezzatura.
-Pianifica l'abbigliamento e l'attrezzatura per questa uscita usando SOLO gli ID reali del guardaroba fornito.
-Meta: ${state.location.name} (Quota ${state.location.alt}m)
-Attività: ${actObj.name} (${actObj.desc})
-Durata: ${durObj.label} | Fascia: ${timeSlot}
-Meteo: Min ${weather.tMin}°C, Max ${weather.tMax}°C, Vento ${weather.windKmh} km/h, Pioggia ${weather.rainProb}%
-${state.gpxData ? `GPX: ${state.gpxData.distanceKm} km, +${state.gpxData.gainM}m D+, Fatica ${state.gpxData.fatigueLabel}, Modalità ${state.gpxData.travelMode}` : ''}
+      const prompt = `Sei una guida alpina ed esperto di fisiologia della termoregolazione e attrezzatura outdoor.
+Ragiona con attenzione e seleziona l'abbigliamento a cipolla, lo zaino e l'attrezzatura ottimale dal guardaroba dell'utente usando SOLO gli "id" forniti.
 
-Regole fondamentali:
-1. Per i piedi includi SEMPRE sia un paio di calze tecniche (role="socks") sia un paio di scarpe/scarponi (role="shoes").
-2. Separa protezione testa/collo (role="headwear") dai guanti (role="gloves").
-3. Per l'attrezzatura nello zaino (role="gear"), valuta autonomia, lumen, funzioni/lame o capacità in base alla durata e fascia oraria.
-4. Rispetta eventuali userComments negativi dei capi in condizioni simili.
-5. Segnala fino a 3 capi/attrezzature utili che MANCANO nel guardaroba per questa specifica uscita.
+DATI USCITA:
+- Destinazione: ${state.location.name} (Quota riferimento: ${state.location.alt} m)
+- Data e fascia oraria: ${document.getElementById('trip-date')?.value || 'oggi'} • ${timeSlot}
+- Attività: ${actObj.name} (${actObj.desc}, calore generato: ${actObj.heatGen}/4)
+- Durata prevista: ${durObj.label}
+- Meteo previsto: Min ${weather.tMin}°C / Max ${weather.tMax}°C (${weather.desc}), Vento ${weather.windKmh} km/h, Probabilità pioggia ${weather.rainProb}%
+${state.gpxData ? `- Traccia GPX caricata: Distanza ${state.gpxData.distanceKm} km, Dislivello positivo +${state.gpxData.gainM} m, Quota massima ${state.gpxData.maxAltM} m (calo termico stimato in vetta ~${state.gpxData.tempDropC}°C), Modalità: ${state.gpxData.travelMode === 'bike' ? 'Bici/Gravel' : 'A piedi'}` : ''}
 
-Guardaroba disponibile:
-${JSON.stringify(compactWardrobe)}
+CRITERI DI RAGIONAMENTO OBBLIGATORI:
+1. Equilibrio termico movimento vs sosta: alla partenza con sforzo aerobico evita il surriscaldamento (privilegia traspirabilità e strati modulabili); metti nello zaino gli strati caldi pesanti o il guscio per cresta, discesa e soste.
+2. Compatibilità di vestibilità ("fit") e spessore ("thickness"): verifica che gli strati indossati insieme siano sovrapponibili senza costringere (es. base layer aderente, intermedio regolare/ampio, guscio ampio sopra strati spessi).
+3. Leggi attentamente "notes", "specs" e soprattutto "userComments" di ogni articolo: se l'utente ha segnalato che un capo tiene poco il freddo, fa sudare o è scomodo in certe condizioni, tienine conto.
+4. Piedi: includi SEMPRE sia le calze (role="socks") sia le scarpe/scarponi (role="shoes") più adatti a terreno, durata e meteo.
+5. Testa e mani: distingui berretto/fascia (role="headwear") e guanti (role="gloves") in base a vento, discesa e temperature.
+6. Attrezzatura (role="gear"): includi nello zaino SOLO gli oggetti realmente utili per questa specifica uscita (es. torcia frontale se sera/notte o uscita lunga, cucina/bivacco solo se campeggio/più giorni, kit sicurezza/idratazione se escursione).
+7. Zaino (packId): scegli lo zaino (role="pack") con litraggio coerente con volume e durata dell'uscita (o null se non serve zaino).
+8. Spiegazioni ("reason"): scrivi per ogni articolo una motivazione tecnica chiara e concreta (15-30 parole) riferita ai dati reali dell'uscita e del capo.
+9. Capi/oggetti mancanti ("missing"): suggerisci max 3 articoli davvero utili per questa uscita che NON sono presenti nel guardaroba.
 
-Rispondi ESCLUSIVAMENTE in JSON valido con questa struttura:
+GUARDAROBA DISPONIBILE:
+${JSON.stringify(fullWardrobe)}
+
+Restituisci SOLO un oggetto JSON valido (senza markdown né testo fuori dal JSON):
 {
-  "worn": [{ "id": "...", "reason": "..." }],
-  "backpack": [{ "id": "...", "reason": "..." }],
+  "worn": [{"id": "...", "reason": "..."}],
+  "backpack": [{"id": "...", "reason": "..."}],
   "packId": "id-zaino-o-null",
-  "missing": [{ "title": "...", "layer": "base|mid|shell|bottom|footwear|accessory|pack|gear", "reason": "..." }],
+  "missing": [{"title": "...", "layer": "base|mid|shell|bottom|footwear|accessory|pack|gear", "reason": "..."}],
   "phaseAdvice": {
-    "start": "...",
-    "stop": "...",
-    "night": "..."
+    "start": "Consiglio pratico dettagliato per partenza e primi 15 minuti",
+    "stop": "Consiglio pratico per sosta in quota / cresta / discesa",
+    "night": "Consiglio pratico per rientro, calo termico serale o bivacco"
   }
 }`;
 
-      const { text, modelUsed } = await callGeminiWithFallback(apiKey, {
-        contents: [{ parts: [{ text: prompt }] }],
-        generationConfig: { responseMimeType: 'application/json', temperature: 0.3 }
-      });
+      const { text, modelUsed } = await callGeminiWithFallback(
+        apiKey,
+        {
+          contents: [{ parts: [{ text: prompt }] }],
+          generationConfig: {
+            responseMimeType: 'application/json',
+            thinkingConfig: { thinkingLevel: 'HIGH' }
+          }
+        },
+        { timeoutMs: 28000 }
+      );
 
       const parsed = parseJsonSafe(text);
       const byId = new Map(available.map((g) => [g.id, g]));
@@ -2131,7 +2109,7 @@ Rispondi ESCLUSIVAMENTE in JSON valido con questa struttura:
         pack,
         missing: Array.isArray(parsed.missing) ? parsed.missing : [],
         phaseAdvice: parsed.phaseAdvice || buildPhaseAdvice(weather, actObj, timeSlot),
-        engineLabel: `AI (${modelUsed})`
+        engineLabel: `AI Ragionata (${modelUsed})`
       };
     }
 
@@ -2643,6 +2621,7 @@ Rispondi ESCLUSIVAMENTE in JSON valido con questa struttura:
           reason: 'Selezionato manualmente come alternativa dal guardaroba.'
         };
       }
+      state.planManuallyEdited = true;
 
       closeSwapCommentModal();
       renderPlanResults();
