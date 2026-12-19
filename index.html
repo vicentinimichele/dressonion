@@ -1,46 +1,132 @@
-<!DOCTYPE html>
-<html lang="it">
-<head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <meta name="theme-color" content="#590d27" />
-  <meta name="mobile-web-app-capable" content="yes" />
-  <meta name="apple-mobile-web-app-capable" content="yes" />
-  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-  <meta name="apple-mobile-web-app-title" content="DressOnion" />
-  <meta name="description" content="DressOnion – Guardaroba tecnico intelligente, stratificazione a cipolla e meteo outdoor." />
-  <title>DressOnion – Guardaroba Tecnico &amp; Meteo</title>
-
-  <!-- App & Android Home Screen Icon (Layered Red Onion) -->
-  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%23590d27'/%3E%3Cpath d='M32 15C31 10 28.4 7 25 5M32 15C33 9.6 35.6 6.4 39 5M32 15V4' stroke='%2386efac' stroke-width='3.2' stroke-linecap='round' fill='none'/%3E%3Cpath d='M32 14.4C29.6 18.4 24.8 20.8 20.4 24.2C15.2 28.2 12.4 33.6 12.4 39.6C12.4 48.8 21 55 32 55C43 55 51.6 48.8 51.6 39.6C51.6 33.6 48.8 28.2 43.6 24.2C39.2 20.8 34.4 18.4 32 14.4Z' fill='%23f43f70' fill-opacity='0.35' stroke='%23fecdd9' stroke-width='3.2' stroke-linejoin='round'/%3E%3Cpath d='M32 20.4C26.4 24.4 20.4 30.2 20.4 39.2C20.4 45.6 25.4 50.4 32 50.4C38.6 50.4 43.6 45.6 43.6 39.2C43.6 30.2 37.6 24.4 32 20.4Z' stroke='%23ffffff' stroke-width='2.8' fill='none'/%3E%3Cpath d='M32 26.8C28.6 29.8 26.2 33.8 26.2 39C26.2 42.6 28.8 45.4 32 45.4C35.2 45.4 37.8 42.6 37.8 39C37.8 33.8 35.4 29.8 32 26.8Z' stroke='%23fecdd9' stroke-width='2.5' fill='none'/%3E%3Cpath d='M28 55L26 59.6M32 55.4V60.4M36 55L38 59.6' stroke='%23fde68a' stroke-width='2.6' stroke-linecap='round'/%3E%3C/svg%3E" />
-  <link rel="apple-touch-icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%23590d27'/%3E%3Cpath d='M32 15C31 10 28.4 7 25 5M32 15C33 9.6 35.6 6.4 39 5M32 15V4' stroke='%2386efac' stroke-width='3.2' stroke-linecap='round' fill='none'/%3E%3Cpath d='M32 14.4C29.6 18.4 24.8 20.8 20.4 24.2C15.2 28.2 12.4 33.6 12.4 39.6C12.4 48.8 21 55 32 55C43 55 51.6 48.8 51.6 39.6C51.6 33.6 48.8 28.2 43.6 24.2C39.2 20.8 34.4 18.4 32 14.4Z' fill='%23f43f70' fill-opacity='0.35' stroke='%23fecdd9' stroke-width='3.2' stroke-linejoin='round'/%3E%3Cpath d='M32 20.4C26.4 24.4 20.4 30.2 20.4 39.2C20.4 45.6 25.4 50.4 32 50.4C38.6 50.4 43.6 45.6 43.6 39.2C43.6 30.2 37.6 24.4 32 20.4Z' stroke='%23ffffff' stroke-width='2.8' fill='none'/%3E%3Cpath d='M32 26.8C28.6 29.8 26.2 33.8 26.2 39C26.2 42.6 28.8 45.4 32 45.4C35.2 45.4 37.8 42.6 37.8 39C37.8 33.8 35.4 29.8 32 26.8Z' stroke='%23fecdd9' stroke-width='2.5' fill='none'/%3E%3Cpath d='M28 55L26 59.6M32 55.4V60.4M36 55L38 59.6' stroke='%23fde68a' stroke-width='2.6' stroke-linecap='round'/%3E%3C/svg%3E" />
-
-  <!-- PWA Web App Manifest (Self-Contained for GitHub Pages & PWABuilder) -->
+<!-- PWA Web App Manifest (Self-Contained with Real PNG Icons for PWABuilder) -->
   <link id="pwa-manifest-link" rel="manifest" href="" />
   <script>
     (function setupPWAManifest() {
-      const iconSvg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><rect width="512" height="512" rx="120" fill="#590d27"/><path d="M256 120C248 80 227 56 200 40M256 120C264 77 285 51 312 40M256 120V32" stroke="#86efac" stroke-width="24" stroke-linecap="round" fill="none"/><path d="M256 115C237 147 198 166 163 194C122 226 99 269 99 317C99 390 168 440 256 440C344 440 413 390 413 317C413 269 390 226 349 194C314 166 275 147 256 115Z" fill="#f43f70" fill-opacity="0.35" stroke="#fecdd9" stroke-width="24" stroke-linejoin="round"/><path d="M256 163C211 195 163 242 163 314C163 365 203 403 256 403C309 403 349 365 349 314C349 242 301 195 256 163Z" stroke="#ffffff" stroke-width="22" fill="none"/><path d="M256 214C229 238 210 270 210 312C210 341 230 363 256 363C282 363 302 341 302 312C302 270 283 238 256 214Z" stroke="#fecdd9" stroke-width="20" fill="none"/><path d="M224 440L208 477M256 443V483M288 440L304 477" stroke="#fde68a" stroke-width="20" stroke-linecap="round"/></svg>`;
-      const iconDataUrl = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(iconSvg);
+      function renderOnionPngDataUrl(size) {
+        try {
+          const canvas = document.createElement('canvas');
+          canvas.width = size;
+          canvas.height = size;
+          const ctx = canvas.getContext('2d');
+          const s = size / 512;
+
+          // Rounded square background (#590d27)
+          const r = 112 * s;
+          ctx.fillStyle = '#590d27';
+          ctx.beginPath();
+          ctx.moveTo(r, 0);
+          ctx.lineTo(size - r, 0);
+          ctx.quadraticCurveTo(size, 0, size, r);
+          ctx.lineTo(size, size - r);
+          ctx.quadraticCurveTo(size, size, size - r, size);
+          ctx.lineTo(r, size);
+          ctx.quadraticCurveTo(0, size, 0, size - r);
+          ctx.lineTo(0, r);
+          ctx.quadraticCurveTo(0, 0, r, 0);
+          ctx.closePath();
+          ctx.fill();
+
+          ctx.lineCap = 'round';
+          ctx.lineJoin = 'round';
+
+          // Green sprouts
+          ctx.strokeStyle = '#86efac';
+          ctx.lineWidth = 24 * s;
+          ctx.beginPath();
+          ctx.moveTo(256 * s, 120 * s);
+          ctx.quadraticCurveTo(240 * s, 72 * s, 200 * s, 44 * s);
+          ctx.moveTo(256 * s, 120 * s);
+          ctx.quadraticCurveTo(272 * s, 72 * s, 312 * s, 44 * s);
+          ctx.moveTo(256 * s, 120 * s);
+          ctx.lineTo(256 * s, 36 * s);
+          ctx.stroke();
+
+          // Outer onion bulb
+          ctx.fillStyle = 'rgba(244, 63, 112, 0.35)';
+          ctx.strokeStyle = '#fecdd9';
+          ctx.lineWidth = 24 * s;
+          ctx.beginPath();
+          ctx.moveTo(256 * s, 115 * s);
+          ctx.bezierCurveTo(230 * s, 155 * s, 102 * s, 215 * s, 102 * s, 318 * s);
+          ctx.bezierCurveTo(102 * s, 392 * s, 170 * s, 438 * s, 256 * s, 438 * s);
+          ctx.bezierCurveTo(342 * s, 438 * s, 410 * s, 392 * s, 410 * s, 318 * s);
+          ctx.bezierCurveTo(410 * s, 215 * s, 282 * s, 155 * s, 256 * s, 115 * s);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+
+          // Middle ring
+          ctx.strokeStyle = '#ffffff';
+          ctx.lineWidth = 20 * s;
+          ctx.beginPath();
+          ctx.moveTo(256 * s, 165 * s);
+          ctx.bezierCurveTo(212 * s, 198 * s, 164 * s, 245 * s, 164 * s, 314 * s);
+          ctx.bezierCurveTo(164 * s, 364 * s, 204 * s, 400 * s, 256 * s, 400 * s);
+          ctx.bezierCurveTo(308 * s, 400 * s, 348 * s, 364 * s, 348 * s, 314 * s);
+          ctx.bezierCurveTo(348 * s, 245 * s, 300 * s, 198 * s, 256 * s, 165 * s);
+          ctx.closePath();
+          ctx.stroke();
+
+          // Inner ring
+          ctx.strokeStyle = '#fecdd9';
+          ctx.lineWidth = 18 * s;
+          ctx.beginPath();
+          ctx.moveTo(256 * s, 216 * s);
+          ctx.bezierCurveTo(228 * s, 240 * s, 210 * s, 272 * s, 210 * s, 312 * s);
+          ctx.bezierCurveTo(210 * s, 340 * s, 230 * s, 362 * s, 256 * s, 362 * s);
+          ctx.bezierCurveTo(282 * s, 362 * s, 302 * s, 340 * s, 302 * s, 312 * s);
+          ctx.bezierCurveTo(302 * s, 272 * s, 284 * s, 240 * s, 256 * s, 216 * s);
+          ctx.closePath();
+          ctx.stroke();
+
+          // Golden roots
+          ctx.strokeStyle = '#fde68a';
+          ctx.lineWidth = 18 * s;
+          ctx.beginPath();
+          ctx.moveTo(224 * s, 440 * s);
+          ctx.lineTo(208 * s, 476 * s);
+          ctx.moveTo(256 * s, 442 * s);
+          ctx.lineTo(256 * s, 482 * s);
+          ctx.moveTo(288 * s, 440 * s);
+          ctx.lineTo(304 * s, 476 * s);
+          ctx.stroke();
+
+          return canvas.toDataURL('image/png');
+        } catch (e) {
+          return '';
+        }
+      }
+
+      const png192 = renderOnionPngDataUrl(192);
+      const png512 = renderOnionPngDataUrl(512);
       const baseUrl = window.location.href.split('#')[0].split('?')[0];
+      const scopeUrl = baseUrl.substring(0, baseUrl.lastIndexOf('/') + 1);
+
       const manifest = {
         id: baseUrl,
         name: 'DressOnion – Vestirsi a Strati & Meteo',
         short_name: 'DressOnion',
         description: 'Guardaroba tecnico outdoor, stratificazione a cipolla e meteo.',
         start_url: baseUrl,
-        scope: baseUrl.substring(0, baseUrl.lastIndexOf('/') + 1),
+        scope: scopeUrl,
         display: 'standalone',
         orientation: 'portrait',
         background_color: '#590d27',
         theme_color: '#590d27',
+        categories: ['lifestyle', 'sports', 'weather'],
         icons: [
-          { src: iconDataUrl, sizes: '192x192', type: 'image/svg+xml', purpose: 'any maskable' },
-          { src: iconDataUrl, sizes: '512x512', type: 'image/svg+xml', purpose: 'any maskable' }
+          { src: png192, sizes: '192x192', type: 'image/png', purpose: 'any' },
+          { src: png512, sizes: '512x512', type: 'image/png', purpose: 'any' },
+          { src: png512, sizes: '512x512', type: 'image/png', purpose: 'maskable' }
+        ],
+        screenshots: [
+          { src: png512, sizes: '512x512', type: 'image/png', form_factor: 'narrow', label: 'DressOnion Guardaroba Tecnico' }
         ]
       };
-      const blob = new Blob([JSON.stringify(manifest)], { type: 'application/manifest+json' });
+
+      const manifestDataUrl = 'data:application/manifest+json;charset=utf-8,' + encodeURIComponent(JSON.stringify(manifest));
       const link = document.getElementById('pwa-manifest-link');
-      if (link) link.href = URL.createObjectURL(blob);
+      if (link) link.href = manifestDataUrl;
     })();
   </script>
 
@@ -4178,35 +4264,27 @@ Articoli da aggiornare: ${JSON.stringify(inputItems)}`;
     function registerInlineServiceWorker() {
       if (!('serviceWorker' in navigator)) return;
       if (window.location.protocol !== 'https:' && window.location.hostname !== 'localhost') return;
-      const swCode = `
-        const CACHE_NAME = 'dressonion-cache-v1';
-        self.addEventListener('install', (e) => {
-          self.skipWaiting();
-          e.waitUntil(caches.open(CACHE_NAME).then((cache) => cache.addAll(['./'])));
-        });
-        self.addEventListener('activate', (e) => {
-          e.waitUntil(self.clients.claim());
-        });
-        self.addEventListener('fetch', (e) => {
-          if (e.request.method !== 'GET') return;
-          e.respondWith(
-            fetch(e.request)
-              .then((res) => {
-                if (res && res.status === 200 && e.request.url.startsWith(self.location.origin)) {
-                  const copy = res.clone();
-                  caches.open(CACHE_NAME).then((c) => c.put(e.request, copy));
-                }
-                return res;
-              })
-              .catch(() => caches.match(e.request))
-          );
-        });
-      `;
-      try {
-        const swBlob = new Blob([swCode], { type: 'application/javascript' });
-        const swUrl = URL.createObjectURL(swBlob);
-        navigator.serviceWorker.register(swUrl).catch(() => {});
-      } catch (e) {}
+
+      // Prefer a real ./sw.js file on GitHub Pages (required by PWABuilder)
+      navigator.serviceWorker.register('./sw.js', { scope: './' }).catch(() => {
+        const swCode = `
+          const CACHE_NAME = 'dressonion-cache-v2';
+          self.addEventListener('install', (e) => {
+            self.skipWaiting();
+            e.waitUntil(caches.open(CACHE_NAME).then((cache) => cache.addAll(['./'])));
+          });
+          self.addEventListener('activate', (e) => e.waitUntil(self.clients.claim()));
+          self.addEventListener('fetch', (e) => {
+            if (e.request.method !== 'GET') return;
+            e.respondWith(fetch(e.request).catch(() => caches.match(e.request)));
+          });
+        `;
+        try {
+          const swBlob = new Blob([swCode], { type: 'application/javascript' });
+          const swUrl = URL.createObjectURL(swBlob);
+          navigator.serviceWorker.register(swUrl).catch(() => {});
+        } catch (e) {}
+      });
     }
 
     // =========================================================
