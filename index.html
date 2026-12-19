@@ -812,15 +812,18 @@
             Cerca online le specifiche ufficiali (range °C per abbigliamento, lumen/batteria/funzioni per attrezzatura e litri/schienale per zaini) senza toccare le foto.
           </p>
           <label class="flex items-center gap-2 bg-white border border-slate-200 rounded-xl px-2.5 py-2 cursor-pointer">
-            <input id="enrich-overwrite-specs-toggle" type="checkbox" checked class="w-3.5 h-3.5 rounded-sm accent-brand-700 shrink-0" />
-            <span class="text-[10.5px] font-bold text-slate-700 leading-tight">
-              Aggiorna anche descrizione tecnica, materiale, peso e specifiche oggetto dai siti online
-            </span>
+            <input id="enrich-overwrite-specs-toggle" type="checkbox" checked class="w-4 h-4 rounded-sm accent-brand-700 shrink-0" />
+            <span class="text-[11px] font-semibold text-slate-700 leading-snug">Aggiorna anche descrizione tecnica, materiali e peso dai siti online</span>
           </label>
-          <button id="btn-enrich-wardrobe" type="button" onclick="enrichExistingWardrobeWithAI()"
+          <button id="btn-enrich-wardrobe" type="button" onclick="enrichExistingWardrobeWithAI('all')"
             class="w-full py-2.5 px-3 bg-slate-900 hover:bg-slate-800 text-white text-xs font-extrabold rounded-xl flex items-center justify-center gap-1.5 transition">
             <i data-lucide="sparkles" class="w-4 h-4 text-brand-500"></i>
             <span>Aggiorna tutti i capi già salvati con AI</span>
+          </button>
+          <button id="btn-enrich-gear-only" type="button" onclick="enrichExistingWardrobeWithAI('gear')"
+            class="w-full py-2.5 px-3 bg-indigo-900 hover:bg-indigo-800 text-white text-xs font-extrabold rounded-xl flex items-center justify-center gap-1.5 transition">
+            <i data-lucide="wrench" class="w-4 h-4 text-indigo-300"></i>
+            <span>Aggiorna solo Attrezzatura &amp; Zaini con AI</span>
           </button>
           <div id="enrich-wardrobe-feedback" class="hidden text-[11px] font-semibold p-2.5 rounded-xl"></div>
         </div>
@@ -859,10 +862,6 @@
               <input type="file" accept="application/json,.json" onchange="importWardrobeBackup(event)" class="hidden" />
             </label>
           </div>
-          <button type="button" onclick="downloadPWAIconsForGitHub()" class="w-full py-2 px-3 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-[11px] font-extrabold flex items-center justify-center gap-1.5 transition">
-            <i data-lucide="image-down" class="w-3.5 h-3.5 text-brand-500"></i>
-            <span>Scarica icon-192.png &amp; icon-512.png (per GitHub)</span>
-          </button>
         </div>
       </div>
     </div>
@@ -3969,28 +3968,35 @@ Restituisci SOLO un oggetto JSON valido (senza markdown né testo extra) con:
 
       try {
         const { modelUsed } = await callGeminiWithFallback(key, {
-          contents: [{ parts: [{ text: 'Rispondi solo OK' }] }]
+          contents: [{ parts: [{ text: 'Rispondi solo OK.' }] }],
+          generationConfig: { maxOutputTokens: 10 }
         });
         fb.className = 'text-[11px] font-semibold p-2.5 rounded-xl bg-emerald-100 text-emerald-900';
-        fb.textContent = `Connessione verificata! Modello attivo: ${modelUsed}`;
+        fb.textContent = `Connessione riuscita! Modello attivo: ${modelUsed}`;
       } catch (err) {
         fb.className = 'text-[11px] font-semibold p-2.5 rounded-xl bg-rose-100 text-rose-900';
-        fb.textContent = `Errore verifica: ${err.message}`;
+        fb.textContent = `Errore API: ${err.message}`;
       }
     }
 
     function clearApiKey() {
       localStorage.removeItem(API_KEY_STORAGE_KEY);
-      const inp = document.getElementById('settings-api-key');
-      if (inp) inp.value = '';
+      const keyInp = document.getElementById('settings-api-key');
+      const fb = document.getElementById('api-test-feedback');
+      if (keyInp) keyInp.value = '';
+      if (fb) {
+        fb.className = 'text-[11px] font-semibold p-2.5 rounded-xl bg-amber-100 text-amber-900';
+        fb.textContent = 'Chiave API rimossa.';
+        fb.classList.remove('hidden');
+      }
       updateApiStatusUI();
-      showToast('Chiave API rimossa');
     }
 
-    async function enrichExistingWardrobeWithAI() {
+    async function enrichExistingWardrobeWithAI(scope = 'all') {
       const apiKey = getActiveApiKey();
       const fb = document.getElementById('enrich-wardrobe-feedback');
-      const btn = document.getElementById('btn-enrich-wardrobe');
+      const btnAll = document.getElementById('btn-enrich-wardrobe');
+      const btnGear = document.getElementById('btn-enrich-gear-only');
       const overwriteSpecs = document.getElementById('enrich-overwrite-specs-toggle')?.checked ?? true;
 
       if (!apiKey) {
@@ -4000,7 +4006,21 @@ Restituisci SOLO un oggetto JSON valido (senza markdown né testo extra) con:
         return;
       }
 
-      btn.disabled = true;
+      const targetItems = scope === 'gear'
+        ? state.wardrobe.filter((g) => isHardwareItem(g))
+        : state.wardrobe;
+
+      if (!targetItems.length) {
+        fb.className = 'text-[11px] font-semibold p-2.5 rounded-xl bg-amber-100 text-amber-900';
+        fb.textContent = scope === 'gear'
+          ? 'Nessuna attrezzatura o zaino presente nel guardaroba da aggiornare.'
+          : 'Il guardaroba è vuoto.';
+        fb.classList.remove('hidden');
+        return;
+      }
+
+      if (btnAll) btnAll.disabled = true;
+      if (btnGear) btnGear.disabled = true;
       fb.className = 'text-[11px] font-semibold p-2.5 rounded-xl bg-slate-100 text-slate-700';
       fb.classList.remove('hidden');
 
@@ -4008,9 +4028,9 @@ Restituisci SOLO un oggetto JSON valido (senza markdown né testo extra) con:
         const batchSize = 5;
         let updatedCount = 0;
 
-        for (let i = 0; i < state.wardrobe.length; i += batchSize) {
-          const batch = state.wardrobe.slice(i, i + batchSize);
-          fb.textContent = `Ricerca web & analisi blocco ${Math.floor(i / batchSize) + 1} di ${Math.ceil(state.wardrobe.length / batchSize)}...`;
+        for (let i = 0; i < targetItems.length; i += batchSize) {
+          const batch = targetItems.slice(i, i + batchSize);
+          fb.textContent = `Ricerca web & analisi blocco ${Math.floor(i / batchSize) + 1} di ${Math.ceil(targetItems.length / batchSize)}...`;
 
           const inputItems = batch.map((g) => ({
             id: g.id,
@@ -4088,12 +4108,15 @@ Articoli da aggiornare: ${JSON.stringify(inputItems)}`;
         if (state.activeTab === 'wardrobe') renderWardrobeView();
         lucide.createIcons();
         fb.className = 'text-[11px] font-semibold p-2.5 rounded-xl bg-emerald-100 text-emerald-900';
-        fb.textContent = `Aggiornati ${updatedCount} articoli con specifiche tecniche dal web!`;
+        fb.textContent = scope === 'gear'
+          ? `Aggiornati ${updatedCount} oggetti di attrezzatura/zaini con le nuove specifiche tecniche!`
+          : `Aggiornati ${updatedCount} articoli con specifiche tecniche dal web!`;
       } catch (err) {
         fb.className = 'text-[11px] font-semibold p-2.5 rounded-xl bg-rose-100 text-rose-900';
         fb.textContent = `Aggiornamento non riuscito: ${err.message}`;
       } finally {
-        btn.disabled = false;
+        if (btnAll) btnAll.disabled = false;
+        if (btnGear) btnGear.disabled = false;
       }
     }
 
@@ -4141,103 +4164,6 @@ Articoli da aggiornare: ${JSON.stringify(inputItems)}`;
       };
       reader.readAsText(file);
       event.target.value = '';
-    }
-
-    function renderOnionIconDataUrl(size) {
-      const canvas = document.createElement('canvas');
-      canvas.width = size;
-      canvas.height = size;
-      const ctx = canvas.getContext('2d');
-      const s = size / 512;
-
-      const r = 112 * s;
-      ctx.fillStyle = '#590d27';
-      ctx.beginPath();
-      ctx.moveTo(r, 0);
-      ctx.lineTo(size - r, 0);
-      ctx.quadraticCurveTo(size, 0, size, r);
-      ctx.lineTo(size, size - r);
-      ctx.quadraticCurveTo(size, size, size - r, size);
-      ctx.lineTo(r, size);
-      ctx.quadraticCurveTo(0, size, 0, size - r);
-      ctx.lineTo(0, r);
-      ctx.quadraticCurveTo(0, 0, r, 0);
-      ctx.closePath();
-      ctx.fill();
-
-      ctx.lineCap = 'round';
-      ctx.lineJoin = 'round';
-
-      ctx.strokeStyle = '#86efac';
-      ctx.lineWidth = 24 * s;
-      ctx.beginPath();
-      ctx.moveTo(256 * s, 120 * s);
-      ctx.quadraticCurveTo(240 * s, 72 * s, 200 * s, 44 * s);
-      ctx.moveTo(256 * s, 120 * s);
-      ctx.quadraticCurveTo(272 * s, 72 * s, 312 * s, 44 * s);
-      ctx.moveTo(256 * s, 120 * s);
-      ctx.lineTo(256 * s, 36 * s);
-      ctx.stroke();
-
-      ctx.fillStyle = 'rgba(244, 63, 112, 0.35)';
-      ctx.strokeStyle = '#fecdd9';
-      ctx.lineWidth = 24 * s;
-      ctx.beginPath();
-      ctx.moveTo(256 * s, 115 * s);
-      ctx.bezierCurveTo(230 * s, 155 * s, 102 * s, 215 * s, 102 * s, 318 * s);
-      ctx.bezierCurveTo(102 * s, 392 * s, 170 * s, 438 * s, 256 * s, 438 * s);
-      ctx.bezierCurveTo(342 * s, 438 * s, 410 * s, 392 * s, 410 * s, 318 * s);
-      ctx.bezierCurveTo(410 * s, 215 * s, 282 * s, 155 * s, 256 * s, 115 * s);
-      ctx.closePath();
-      ctx.fill();
-      ctx.stroke();
-
-      ctx.strokeStyle = '#ffffff';
-      ctx.lineWidth = 20 * s;
-      ctx.beginPath();
-      ctx.moveTo(256 * s, 165 * s);
-      ctx.bezierCurveTo(212 * s, 198 * s, 164 * s, 245 * s, 164 * s, 314 * s);
-      ctx.bezierCurveTo(164 * s, 364 * s, 204 * s, 400 * s, 256 * s, 400 * s);
-      ctx.bezierCurveTo(308 * s, 400 * s, 348 * s, 364 * s, 348 * s, 314 * s);
-      ctx.bezierCurveTo(348 * s, 245 * s, 300 * s, 198 * s, 256 * s, 165 * s);
-      ctx.closePath();
-      ctx.stroke();
-
-      ctx.strokeStyle = '#fecdd9';
-      ctx.lineWidth = 18 * s;
-      ctx.beginPath();
-      ctx.moveTo(256 * s, 216 * s);
-      ctx.bezierCurveTo(228 * s, 240 * s, 210 * s, 272 * s, 210 * s, 312 * s);
-      ctx.bezierCurveTo(210 * s, 340 * s, 230 * s, 362 * s, 256 * s, 362 * s);
-      ctx.bezierCurveTo(282 * s, 362 * s, 302 * s, 340 * s, 302 * s, 312 * s);
-      ctx.bezierCurveTo(302 * s, 272 * s, 284 * s, 240 * s, 256 * s, 216 * s);
-      ctx.closePath();
-      ctx.stroke();
-
-      ctx.strokeStyle = '#fde68a';
-      ctx.lineWidth = 18 * s;
-      ctx.beginPath();
-      ctx.moveTo(224 * s, 440 * s);
-      ctx.lineTo(208 * s, 476 * s);
-      ctx.moveTo(256 * s, 442 * s);
-      ctx.lineTo(256 * s, 482 * s);
-      ctx.moveTo(288 * s, 440 * s);
-      ctx.lineTo(304 * s, 476 * s);
-      ctx.stroke();
-
-      return canvas.toDataURL('image/png');
-    }
-
-    function downloadPWAIconsForGitHub() {
-      [192, 512].forEach((size, idx) => {
-        setTimeout(() => {
-          const a = document.createElement('a');
-          a.href = renderOnionIconDataUrl(size);
-          a.download = `icon-${size}.png`;
-          a.click();
-        }, idx * 350);
-      });
-      showToast('Download di icon-192.png e icon-512.png avviato!');
     }
 
     // =========================================================
